@@ -1,0 +1,37 @@
+{
+    "schemaVersion": 1,
+    "id": "${mod_id}",
+    "version": "${version}",
+    "name": "${mod_name}",
+    "description": "${description}",
+    "authors": [
+        "${mod_author}"
+    ],
+    "contact": {
+        "homepage": "https://modrinth.com/mod/recipe-bench",
+        "curseforge": "https://www.curseforge.com/minecraft/mc-mods/recipe-bench",
+        "sources": "https://github.com/Lucytek/recipe-bench",
+        "issues": "https://github.com/Lucytek/recipe-bench/issues"
+    },
+    "license": "${license}",
+    "icon": "${mod_id}.png",
+    "environment": "*",
+    "entrypoints": {
+        "main": [
+            "dev.recipebench.fabric.RecipeBenchFabric"
+        ],
+        "client": [
+            "dev.recipebench.fabric.RecipeBenchFabricClient"
+        ]
+    },
+    "accessWidener": "${mod_id}.accesswidener",
+    "mixins": [
+        "${mod_id}.mixins.json"
+    ],
+    "depends": {
+        "fabricloader": ">=${fabric_loader_version}",
+        "fabric-api": "*",
+        "minecraft": "~${minecraft_version}",
+        "java": ">=${java_version}"
+    }
+}

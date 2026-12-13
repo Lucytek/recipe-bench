@@ -1,0 +1,6 @@
+{
+  "model": {
+    "type": "minecraft:model",
+    "model": "recipebench:item/recipe_bench"
+  }
+}

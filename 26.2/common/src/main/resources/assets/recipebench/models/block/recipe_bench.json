@@ -1,0 +1,26 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "top": "recipebench:block/recipe_bench_top",
+    "bottom": "minecraft:block/oak_planks",
+    "front": "recipebench:block/recipe_bench_front",
+    "back": "recipebench:block/recipe_bench_back",
+    "left": "recipebench:block/recipe_bench_left",
+    "right": "recipebench:block/recipe_bench_right",
+    "particle": "recipebench:block/recipe_bench_left"
+  },
+  "elements": [
+    {
+      "from": [0, 0, 0],
+      "to": [16, 16, 16],
+      "faces": {
+        "down":  {"uv": [0, 0, 16, 16], "texture": "#bottom", "cullface": "down"},
+        "up":    {"uv": [0, 0, 16, 16], "texture": "#top",    "cullface": "up"},
+        "north": {"uv": [0, 0, 16, 16], "texture": "#front",  "cullface": "north"},
+        "south": {"uv": [0, 0, 16, 16], "texture": "#back",   "cullface": "south"},
+        "east":  {"uv": [0, 0, 16, 16], "texture": "#left",   "cullface": "east"},
+        "west":  {"uv": [0, 0, 16, 16], "texture": "#right",  "cullface": "west"}
+      }
+    }
+  ]
+}

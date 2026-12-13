@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "recipebench:block/recipe_bench" },
+    "facing=east":  { "model": "recipebench:block/recipe_bench", "y": 90 },
+    "facing=south": { "model": "recipebench:block/recipe_bench", "y": 180 },
+    "facing=west":  { "model": "recipebench:block/recipe_bench", "y": 270 }
+  }
+}

@@ -1,0 +1,17 @@
+# Gradle / build output
+.gradle/
+build/
+out/
+bin/
+classes/
+*.log
+
+# Dev game folders (worlds, settings, logs)
+run/
+runs/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+local.properties
