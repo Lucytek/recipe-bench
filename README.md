@@ -50,3 +50,7 @@ Open an [issue](https://github.com/Lucytek/recipe-bench/issues). Please say your
 
 ## License
 [MIT](LICENSE) © 2026 Lucytek. You're free to use it in modpacks.
+
+---
+
+Developed by [Lucytek](https://github.com/Lucytek).
