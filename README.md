@@ -45,6 +45,25 @@ cd 1.21.1
 
 Use the Java version from the table above. The jars end up in `fabric/build/libs`, `forge/build/libs` or `neoforge/build/libs`. To try the mod in a dev game: `./gradlew :fabric:runClient` (or `:neoforge:runClient`, `:forge:runClient`).
 
+### Code layout
+The five folders share the same structure, so a change can be compared and carried from one version to another. Inside `common/src/main/java/dev/recipebench`:
+
+| File | Role |
+|---|---|
+| `RecipeBench`, `ModContent`, `RecipeBenchBlock` | Mod constants, registered content, the block |
+| `menu/RecipeBenchMenu` | Server side of the bench: slots, buttons, current recipe |
+| `menu/GhostSlot`, `GhostTags` | Slots that only hold a copy of the item, and the item group chosen for an ingredient |
+| `menu/RecipeListSync` | Sends the saved recipes to the players using a bench |
+| `recipe/RecipeStore`, `RecipeLoader` | Saving, deleting and listing recipes; opening a saved one in the bench |
+| `recipe/RecipeBuilder`, `RecipeNames`, `RecipeFiles` | Building the recipe, its name, the datapack files |
+| `recipe/Anvil*` | The two anvil recipe types and how the anvil applies them |
+| `client/RecipeBenchScreen` | The screen: layout, drawing, mouse and keyboard |
+| `client/BenchButtons`, `IconToggle` | The bench buttons |
+| `client/ItemPicker`, `RecipeList` | Side panels: creative items and saved recipes |
+| `client/BenchGraphics` | Minecraft-style panels, slots and arrows |
+| `network/BenchNet`, `platform/Platform` | Packets, and what each loader must provide |
+| `mixin/AnvilMenuMixin` | Applies the recipes to the vanilla anvil |
+
 ## Bugs and ideas
 Open an [issue](https://github.com/Lucytek/recipe-bench/issues). Please say your Minecraft version and loader.
 

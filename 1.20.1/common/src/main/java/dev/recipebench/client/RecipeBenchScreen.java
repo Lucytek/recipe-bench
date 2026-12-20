@@ -1,20 +1,16 @@
 package dev.recipebench.client;
 
+import com.mojang.blaze3d.platform.Window;
+import dev.recipebench.menu.GhostSlot;
+import dev.recipebench.menu.GhostTags;
 import dev.recipebench.menu.RecipeBenchMenu;
 import dev.recipebench.network.BenchNet;
 import dev.recipebench.platform.Platform;
-import dev.recipebench.recipe.RecipeStore;
+import dev.recipebench.recipe.RecipeNames;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.gui.components.EditBox;
-import com.mojang.blaze3d.platform.Window;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.CreativeModeTabs;
-import java.util.Locale;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
@@ -23,42 +19,30 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.BooleanSupplier;
 
+import static dev.recipebench.client.BenchGraphics.*;
 import static dev.recipebench.menu.RecipeBenchMenu.*;
 
 public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> {
     private static final int TAB_W = 58, TAB_H = 20;
-    private static final int TEXT = 0x404040;
     private static final String[] TABS = {"crafting", "cooking", "anvil"};
-    private static final String[] FURNACES = {"smelting", "blasting", "smoking"};
-    private static final ItemStack[] FURNACE_ICONS = {
-            new ItemStack(Items.FURNACE), new ItemStack(Items.BLAST_FURNACE), new ItemStack(Items.SMOKER)};
-    private static final int STATUS_Y = 113, BAR_Y = 125;
+    private static final int NORMAL_H = 232, STATUS_Y = 113;
+    static final int BAR_Y = 125;
+    /** Spazio tra il banco e i due pannelli ai lati. */
+    static final int GAP = 4;
 
-    private final List<Button> craftButtons = new ArrayList<>();
-    private final List<Button> cookButtons = new ArrayList<>();
-    private final List<Button> anvilButtons = new ArrayList<>();
-    private final List<Button> repairButtons = new ArrayList<>();
-    private final List<Button> anvilRecipeButtons = new ArrayList<>();
-    private Button shapedButton, deleteButton, subRepair, subRecipe;
-    private final Button[] cookToggles = new Button[3];
+    private final BenchButtons buttons = new BenchButtons(this);
+    private final ItemPicker picker = new ItemPicker(this);
+    private final RecipeList list = new RecipeList(this);
     private EditBox nameBox;
     private String nameKey;
 
-    // lista delle ricette salvate (a sinistra)
-    private static final int LIST_GAP = 4, LIST_TOP = 17, HEADER_H = 12, ROW_H = 18;
-    private int listScroll;
-    private int listW = 100;
-
-    // pulsante + / - tenuto premuto
-    private Button heldButton;
-    private int heldId, heldTicks;
+    /** Rimpicciolimento del banco rispetto all'interfaccia normale (1 = nessuno). */
+    private float uiScale = 1;
 
     public RecipeBenchScreen(RecipeBenchMenu menu, Inventory inventory, Component title) {
         super(menu, inventory, title);
@@ -83,71 +67,24 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         uiScale = (float) k / current;
         width = (int) Math.ceil((double) fbW / k);
         height = (int) Math.ceil((double) fbH / k);
-        creative = minecraft != null && minecraft.player != null && minecraft.player.isCreative();
+        picker.visible = minecraft.player != null && minecraft.player.isCreative();
         imageHeight = NORMAL_H;
         super.init();
         // in verticale si centra contando anche le schede sopra il banco, cosi' non escono dallo schermo
         topPos = Math.max(TAB_H + 2, (height - (imageHeight + TAB_H)) / 2 + TAB_H);
         // pannello oggetti (solo creativa), banco e lista: larghezze che si adattano allo spazio libero
         int margin = 6;
-        int avail = width - 2 * margin - imageWidth - (creative ? 2 : 1) * LIST_GAP;
-        if (creative) {
+        int avail = width - 2 * margin - imageWidth - (picker.visible ? 2 : 1) * GAP;
+        if (picker.visible) {
             // prima il pannello oggetti (fino a 7 colonne), poi lo spazio rimasto va alla lista
-            pickerCols = Math.max(4, Math.min(7, (avail - 80 - 20) / 18));
-            pickerW = pickerCols * 18 + 20;
-            listW = Math.max(80, Math.min(130, avail - pickerW));
-            leftPos = (width - (pickerW + LIST_GAP + imageWidth + LIST_GAP + listW)) / 2 + pickerW + LIST_GAP;
+            picker.setCols(Math.max(4, Math.min(7, (avail - 80 - 20) / 18)));
+            list.width = Math.max(80, Math.min(130, avail - picker.width));
+            leftPos = (width - (picker.width + GAP + imageWidth + GAP + list.width)) / 2 + picker.width + GAP;
         } else {
-            listW = Math.max(80, Math.min(130, avail));
-            leftPos = (width - (imageWidth + listW + LIST_GAP)) / 2;
+            list.width = Math.max(80, Math.min(130, avail));
+            leftPos = (width - (imageWidth + list.width + GAP)) / 2;
         }
-        craftButtons.clear();
-        cookButtons.clear();
-        anvilButtons.clear();
-        repairButtons.clear();
-        anvilRecipeButtons.clear();
-        heldButton = null;
-
-        // Banco da lavoro
-        shapedButton = button(96, 64, 72, 14, Component.empty(), B_SHAPED, craftButtons, "shaped");
-        repeat(CRAFT_OUT_X + 21, CRAFT_OUT_Y - 2, 12, 10, "+", B_OUT_UP, craftButtons, "count");
-        repeat(CRAFT_OUT_X + 21, CRAFT_OUT_Y + 9, 12, 10, "-", B_OUT_DOWN, craftButtons, "count");
-
-        // Cottura: tre interruttori con l'icona del blocco
-        for (int i = 0; i < 3; i++) {
-            final int bit = 1 << i;
-            final int id = B_COOK_TOGGLE + i;
-            IconToggle toggle = new IconToggle(leftPos + 8 + i * 54, topPos + 52, 52, 28,
-                    Component.translatable("gui.recipebench." + FURNACES[i]), FURNACE_ICONS[i],
-                    () -> (menu.data(D_COOK) & bit) != 0, b -> send(id));
-            toggle.setTooltip(Tooltip.create(Component.translatable("gui.recipebench.tip." + FURNACES[i])));
-            addRenderableWidget(toggle);
-            cookButtons.add(toggle);
-            cookToggles[i] = toggle;
-        }
-        repeat(134, 84, 16, 12, "-", B_XP_DOWN, cookButtons, "hold");
-        repeat(152, 84, 16, 12, "+", B_XP_UP, cookButtons, "hold");
-        repeat(134, 98, 16, 12, "-", B_TIME_DOWN, cookButtons, "hold");
-        repeat(152, 98, 16, 12, "+", B_TIME_UP, cookButtons, "hold");
-
-        // Incudine
-        subRepair = button(8, 16, 79, 13, Component.translatable("gui.recipebench.sub.repair"), B_SUB_REPAIR, anvilButtons, "sub.repair");
-        subRecipe = button(89, 16, 79, 13, Component.translatable("gui.recipebench.sub.recipe"), B_SUB_RECIPE, anvilButtons, "sub.recipe");
-        repeat(134, 62, 16, 12, "-", B_PCT_DOWN, repairButtons, "hold");
-        repeat(152, 62, 16, 12, "+", B_PCT_UP, repairButtons, "hold");
-        repeat(134, 77, 16, 12, "-", B_COST_DOWN, anvilButtons, "hold");
-        repeat(152, 77, 16, 12, "+", B_COST_UP, anvilButtons, "hold");
-        repeat(134, 62, 16, 12, "-", B_MAT_DOWN, anvilRecipeButtons, "mat");
-        repeat(152, 62, 16, 12, "+", B_MAT_UP, anvilRecipeButtons, "mat");
-        repeat(ANVIL_OUT_X + 20, ANVIL_Y - 2, 12, 10, "+", B_OUT_UP, anvilRecipeButtons, "count");
-        repeat(ANVIL_OUT_X + 20, ANVIL_Y + 9, 12, 10, "-", B_OUT_DOWN, anvilRecipeButtons, "count");
-
-        // Barra in basso (sempre visibile)
-        button(68, BAR_Y, 30, 12, Component.translatable("gui.recipebench.new"), B_NEW, null, "new");
-        deleteButton = button(100, BAR_Y, 38, 12, Component.translatable("gui.recipebench.delete"), B_DELETE, null, "delete");
-        Button save = Button.builder(Component.translatable("gui.recipebench.save"), b -> saveNow())
-                .bounds(leftPos + 140, topPos + BAR_Y, 28, 12).build();
-        add(save, null, "save");
+        buttons.create();
 
         // Nome della ricetta (facoltativo: se resta vuoto il nome si genera dal risultato)
         String oldName = nameBox != null ? nameBox.getValue() : "";
@@ -157,186 +94,48 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         nameBox.setValue(oldName);
         addRenderableWidget(nameBox);
 
-        if (creative) {
-            initPicker();
+        if (picker.visible) {
+            picker.init();
         }
-        updateWidgets();
+        buttons.update();
     }
 
-    // ---------------------------------------------------------------- pannello oggetti (creativa)
-
-    /** Rimpicciolimento del banco rispetto all'interfaccia normale (1 = nessuno). */
-    private float uiScale = 1;
-
     /** Da coordinate del banco a coordinate dello schermo (per il ritaglio della lista). */
-    private int sc(int v) {
+    int sc(int v) {
         return Math.round(v * uiScale);
     }
 
-    private static final int NORMAL_H = 232, PICKER_GRID_TOP = 34;
-    private boolean creative;
-    private int pickerCols = 9, pickerW, pickerTab, pickerScroll;
-    private List<CreativeModeTab> pickerTabs = List.of();
-    private List<ItemStack> pickerItems = List.of();
-    private EditBox searchBox;
+    // ---------------------------------------------------------------- per i pannelli della schermata
 
-    private int pickerX() {
-        return leftPos - LIST_GAP - pickerW;
+    int left() {
+        return leftPos;
     }
 
-    private int pickerRows() {
-        return (imageHeight - PICKER_GRID_TOP - 6) / 18;
+    int top() {
+        return topPos;
     }
 
-    private void initPicker() {
-        // le stesse schede dell'inventario del creativo, comprese quelle aggiunte dalle altre mod
-        CreativeModeTabs.tryRebuildTabContents(minecraft.player.connection.enabledFeatures(),
-                minecraft.player.canUseGameMasterBlocks() && minecraft.options.operatorItemsTab().get(),
-                minecraft.level.registryAccess());
-        pickerTabs = CreativeModeTabs.tabs().stream()
-                .filter(t -> t.getType() == CreativeModeTab.Type.CATEGORY && t.shouldDisplay())
-                .toList();
-        if (pickerTab >= pickerTabs.size()) {
-            pickerTab = 0;
-        }
-        int x = pickerX();
-        addRenderableWidget(Button.builder(Component.literal("<"), b -> changeTab(-1))
-                .bounds(x + 6, topPos + 5, 12, 12).build());
-        addRenderableWidget(Button.builder(Component.literal(">"), b -> changeTab(1))
-                .bounds(x + pickerW - 18, topPos + 5, 12, 12).build());
-        String oldSearch = searchBox != null ? searchBox.getValue() : "";
-        searchBox = new EditBox(font, x + 7, topPos + 20, pickerW - 14, 11, Component.translatable("gui.recipebench.search"));
-        searchBox.setHint(Component.translatable("gui.recipebench.search").withStyle(ChatFormatting.DARK_GRAY));
-        searchBox.setValue(oldSearch);
-        searchBox.setResponder(s -> {
-            pickerScroll = 0;
-            refreshPicker();
-        });
-        addRenderableWidget(searchBox);
-        refreshPicker();
+    int panelWidth() {
+        return imageWidth;
     }
 
-    private void changeTab(int dir) {
-        if (pickerTabs.isEmpty()) {
-            return;
-        }
-        pickerTab = Math.floorMod(pickerTab + dir, pickerTabs.size());
-        pickerScroll = 0;
-        if (!searchBox.getValue().isEmpty()) {
-            searchBox.setValue(""); // ricarica anche la lista
-        } else {
-            refreshPicker();
-        }
+    int panelHeight() {
+        return imageHeight;
     }
 
-    /** Oggetti da mostrare: quelli della scheda scelta, oppure i risultati della ricerca ("@mod" cerca per mod). */
-    private void refreshPicker() {
-        String q = searchBox == null ? "" : searchBox.getValue().trim().toLowerCase(Locale.ROOT);
-        if (!q.isEmpty()) {
-            List<ItemStack> found = new ArrayList<>();
-            for (ItemStack s : CreativeModeTabs.searchTab().getDisplayItems()) {
-                ResourceLocation id = BuiltInRegistries.ITEM.getKey(s.getItem());
-                boolean match = q.startsWith("@")
-                        ? id.getNamespace().contains(q.substring(1))
-                        : s.getHoverName().getString().toLowerCase(Locale.ROOT).contains(q) || id.toString().contains(q);
-                if (match) {
-                    found.add(s);
-                }
-            }
-            pickerItems = found;
-        } else if (!pickerTabs.isEmpty()) {
-            pickerItems = new ArrayList<>(pickerTabs.get(pickerTab).getDisplayItems());
-        } else {
-            pickerItems = List.of();
-        }
-        clampPickerScroll();
+    void addWidget(AbstractWidget widget) {
+        addRenderableWidget(widget);
     }
 
-    private void clampPickerScroll() {
-        int totalRows = (pickerItems.size() + pickerCols - 1) / pickerCols;
-        pickerScroll = Math.max(0, Math.min(Math.max(0, totalRows - pickerRows()), pickerScroll));
-    }
+    // ---------------------------------------------------------------- nome della ricetta
 
-    private boolean overPicker(double mx, double my) {
-        return creative && mx >= pickerX() && mx < pickerX() + pickerW && my >= topPos && my < topPos + imageHeight;
-    }
-
-    /** Indice della casella del pannello sotto il mouse (anche vuota), o -1 se fuori dalla griglia. */
-    private int pickerCellAt(double mx, double my) {
-        if (!creative) {
-            return -1;
-        }
-        int gx = pickerX() + 7, gy = topPos + PICKER_GRID_TOP;
-        int col = (int) Math.floor((mx - gx) / 18), row = (int) Math.floor((my - gy) / 18);
-        if (mx < gx || my < gy || col < 0 || col >= pickerCols || row < 0 || row >= pickerRows()) {
-            return -1;
-        }
-        return (pickerScroll + row) * pickerCols + col;
-    }
-
-    private void renderPicker(GuiGraphics g, int mx, int my) {
-        int x = pickerX();
-        panel(g, x, topPos, pickerW, imageHeight);
-        if (!pickerTabs.isEmpty()) {
-            CreativeModeTab tab = pickerTabs.get(pickerTab);
-            int maxW = pickerW - 60;
-            String name = tab.getDisplayName().getString();
-            if (font.width(name) > maxW) {
-                name = font.plainSubstrByWidth(name, maxW - font.width("...")) + "...";
-            }
-            int textW = font.width(name);
-            int startX = x + (pickerW - (textW + 18)) / 2;
-            g.renderItem(tab.getIconItem(), startX, topPos + 3);
-            g.drawString(font, name, startX + 18, topPos + 7, TEXT, false);
-        }
-        int gx = x + 7, gy = topPos + PICKER_GRID_TOP;
-        int hovered = pickerCellAt(mx, my);
-        for (int r = 0; r < pickerRows(); r++) {
-            for (int c = 0; c < pickerCols; c++) {
-                int sx = gx + c * 18, sy = gy + r * 18;
-                slotFrame(g, sx - 1, sy - 1);
-                int i = (pickerScroll + r) * pickerCols + c;
-                if (i < pickerItems.size()) {
-                    g.renderItem(pickerItems.get(i), sx, sy);
-                }
-                if (i == hovered) {
-                    g.fill(sx, sy, sx + 16, sy + 16, 0x80FFFFFF);
-                }
-            }
-        }
-        // barra di scorrimento
-        int totalRows = (pickerItems.size() + pickerCols - 1) / pickerCols, rows = pickerRows();
-        if (totalRows > rows) {
-            int top = gy - 1, h = rows * 18;
-            int barH = Math.max(10, h * rows / totalRows);
-            int barY = top + (h - barH) * pickerScroll / (totalRows - rows);
-            int bx = x + pickerW - 9;
-            g.fill(bx, top, bx + 3, top + h, 0xFF8B8B8B);
-            g.fill(bx, barY, bx + 3, barY + barH, 0xFF555555);
-        }
-    }
-
-    private boolean clickPicker(double mx, double my) {
-        int cell = pickerCellAt(mx, my);
-        if (cell < 0) {
-            return false;
-        }
-        if (!menu.getCarried().isEmpty()) {
-            // come nel creativo: cliccando il pannello con un oggetto in mano, l'oggetto sparisce
-            Platform.INSTANCE.sendToServer(new BenchNet.PickPayload(ItemStack.EMPTY, false));
-        } else if (cell < pickerItems.size()) {
-            Platform.INSTANCE.sendToServer(new BenchNet.PickPayload(pickerItems.get(cell), hasShiftDown()));
-        }
-        return true;
-    }
-
-    private void saveNow() {
+    void saveNow() {
         Platform.INSTANCE.sendToServer(new BenchNet.ActionPayload(BenchNet.ACTION_SAVE, 0, nameBox.getValue()));
         nameBox.setFocused(false);
     }
 
     /** Nome della ricetta salvata aperta ora nel banco, o null se e' una ricetta nuova. */
-    private String currentName() {
+    String currentName() {
         int index = menu.data(D_INDEX);
         if (index < 0) {
             return null;
@@ -361,96 +160,25 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         String key = menu.kind() + ":" + index + ":" + name;
         if (!key.equals(nameKey)) {
             nameKey = key;
-            nameBox.setValue(name == null ? "" : RecipeStore.displayName(name));
+            nameBox.setValue(name == null ? "" : RecipeNames.displayName(name));
             nameBox.moveCursorToStart(); // mostra l'inizio del nome, non la fine
-        }
-    }
-
-    private Button button(int x, int y, int w, int h, Component label, int id, List<Button> group, String tooltipKey) {
-        Button b = Button.builder(label, btn -> send(id)).bounds(leftPos + x, topPos + y, w, h).build();
-        return add(b, group, tooltipKey);
-    }
-
-    /** Pulsante che, tenuto premuto, ripete il comando sempre piu' velocemente. */
-    private Button repeat(int x, int y, int w, int h, String label, int id, List<Button> group, String tooltipKey) {
-        Button b = Button.builder(Component.literal(label), btn -> {
-            send(id);
-            heldButton = btn;
-            heldId = id;
-            heldTicks = 0;
-        }).bounds(leftPos + x, topPos + y, w, h).build();
-        return add(b, group, tooltipKey);
-    }
-
-    private Button add(Button b, List<Button> group, String tooltipKey) {
-        if (tooltipKey != null) {
-            b.setTooltip(Tooltip.create(Component.translatable("gui.recipebench.tip." + tooltipKey)));
-        }
-        addRenderableWidget(b);
-        if (group != null) {
-            group.add(b);
-        }
-        return b;
-    }
-
-    private void send(int id) {
-        if (minecraft != null && minecraft.gameMode != null) {
-            minecraft.gameMode.handleInventoryButtonClick(menu.containerId, id);
         }
     }
 
     @Override
     protected void containerTick() {
         super.containerTick();
-        tickHeldButton();
-        updateWidgets();
+        buttons.tickHeld();
+        buttons.update();
         syncName();
-    }
-
-    private void tickHeldButton() {
-        if (heldButton == null || minecraft == null) {
-            return;
-        }
-        boolean down = GLFW.glfwGetMouseButton(minecraft.getWindow().getWindow(), GLFW.GLFW_MOUSE_BUTTON_LEFT) == GLFW.GLFW_PRESS;
-        if (!down || !heldButton.visible || !heldButton.isHovered()) {
-            heldButton = null;
-            return;
-        }
-        heldTicks++;
-        // mezzo secondo di attesa, poi ~7 al secondo, poi 20 al secondo, poi 60 al secondo
-        int repeats = heldTicks < 10 ? 0 : heldTicks < 30 ? (heldTicks % 3 == 0 ? 1 : 0) : heldTicks < 60 ? 1 : 3;
-        for (int i = 0; i < repeats; i++) {
-            send(heldId);
-        }
-    }
-
-    private void updateWidgets() {
-        int mode = menu.data(D_MODE);
-        boolean anvilRecipe = menu.data(D_SUB) == SUB_RECIPE;
-        craftButtons.forEach(b -> b.visible = mode == MODE_CRAFT);
-        cookButtons.forEach(b -> b.visible = mode == MODE_COOK);
-        anvilButtons.forEach(b -> b.visible = mode == MODE_ANVIL);
-        repairButtons.forEach(b -> b.visible = mode == MODE_ANVIL && !anvilRecipe);
-        anvilRecipeButtons.forEach(b -> b.visible = mode == MODE_ANVIL && anvilRecipe);
-
-        shapedButton.setMessage(Component.translatable(menu.shaped() ? "gui.recipebench.shaped" : "gui.recipebench.shapeless"));
-        int mask = menu.data(D_COOK);
-        for (int i = 0; i < 3; i++) {
-            boolean on = (mask & (1 << i)) != 0;
-            cookToggles[i].setMessage(Component.translatable("gui.recipebench." + FURNACES[i])
-                    .withStyle(on ? ChatFormatting.GREEN : ChatFormatting.GRAY));
-        }
-        subRepair.active = anvilRecipe;
-        subRecipe.active = !anvilRecipe;
-        deleteButton.active = menu.data(D_INDEX) >= 0;
     }
 
     // ---------------------------------------------------------------- disegno
 
     @Override
     protected void renderBg(GuiGraphics g, float partialTick, int mouseX, int mouseY) {
-        if (creative) {
-            renderPicker(g, mouseX, mouseY);
+        if (picker.visible) {
+            picker.render(g, mouseX, mouseY);
         }
         int mode = menu.data(D_MODE);
         for (int i = 0; i < TABS.length; i++) {
@@ -533,16 +261,16 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         g.pose().translate(0, 0, 300);
         for (int i = 0; i < GHOSTS; i++) {
             Slot slot = menu.slots.get(i);
-            if (slot.isActive() && slot.hasItem() && RecipeBenchMenu.getTag(slot.getItem()) != null) {
+            if (slot.isActive() && slot.hasItem() && GhostTags.getTag(slot.getItem()) != null) {
                 g.drawString(font, "#", leftPos + slot.x, topPos + slot.y - 1, 0xFFFFAA00, true);
             }
         }
         g.pose().popPose();
-        String fullName = renderList(g, mouseX, mouseY);
+        String fullName = list.render(g, mouseX, mouseY);
         renderTooltip(g, mouseX, mouseY);
-        int cell = pickerCellAt(mouseX, mouseY);
-        if (cell >= 0 && cell < pickerItems.size() && menu.getCarried().isEmpty()) {
-            g.renderTooltip(font, pickerItems.get(cell), mouseX, mouseY);
+        ItemStack pickerItem = picker.itemAt(mouseX, mouseY);
+        if (pickerItem != null && menu.getCarried().isEmpty()) {
+            g.renderTooltip(font, pickerItem, mouseX, mouseY);
         }
         if (fullName != null) {
             g.renderTooltip(font, Component.literal(fullName), mouseX, mouseY);
@@ -552,11 +280,11 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
 
     @Override
     protected void renderTooltip(GuiGraphics g, int x, int y) {
-        if (hoveredSlot instanceof RecipeBenchMenu.GhostSlot ghost) {
+        if (hoveredSlot instanceof GhostSlot ghost) {
             // caselle del banco: nessun suggerimento; se c'e' un oggetto, solo il suo nome (e il gruppo scelto)
             if (menu.getCarried().isEmpty() && ghost.isActive() && ghost.hasItem()) {
                 List<Component> lines = new ArrayList<>(getTooltipFromContainerItem(ghost.getItem()));
-                ResourceLocation tag = RecipeBenchMenu.getTag(ghost.getItem());
+                ResourceLocation tag = GhostTags.getTag(ghost.getItem());
                 if (tag != null) {
                     lines.add(Component.translatable("gui.recipebench.hint.tag_active", "#" + tag).withStyle(ChatFormatting.GOLD));
                 }
@@ -567,132 +295,7 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         super.renderTooltip(g, x, y);
     }
 
-    // ---------------------------------------------------------------- lista delle ricette salvate
-
-    private record Row(int kind, BenchNet.Entry entry) {
-    }
-
-    private static final String[] KIND_LABELS = {"crafting", "cooking", "anvil_repair", "anvil"};
-
-    /** Righe della lista: un titolo per ogni tipo di ricetta, poi le sue ricette. */
-    private List<Row> listRows() {
-        List<Row> rows = new ArrayList<>();
-        int lastKind = -1;
-        for (BenchNet.Entry e : BenchNet.clientEntries) {
-            if (e.kind() != lastKind) {
-                rows.add(new Row(e.kind(), null));
-                lastKind = e.kind();
-            }
-            rows.add(new Row(e.kind(), e));
-        }
-        return rows;
-    }
-
-    private int listX() {
-        return leftPos + imageWidth + LIST_GAP;
-    }
-
-    private int listViewTop() {
-        return topPos + LIST_TOP;
-    }
-
-    private int listViewBottom() {
-        return topPos + imageHeight - 5;
-    }
-
-    private boolean overList(double mx, double my) {
-        return mx >= listX() && mx < listX() + listW && my >= topPos && my < topPos + imageHeight;
-    }
-
-    private int listContentHeight(List<Row> rows) {
-        int h = 0;
-        for (Row r : rows) {
-            h += r.entry() == null ? HEADER_H : ROW_H;
-        }
-        return h;
-    }
-
-    private void clampScroll(List<Row> rows) {
-        int max = Math.max(0, listContentHeight(rows) - (listViewBottom() - listViewTop()));
-        listScroll = Math.max(0, Math.min(max, listScroll));
-    }
-
-    /** Disegna la lista; restituisce il nome completo se il mouse e' sopra un nome accorciato. */
-    private String renderList(GuiGraphics g, int mx, int my) {
-        int x = listX(), w = listW;
-        panel(g, x, topPos, w, imageHeight);
-        g.drawString(font, Component.translatable("gui.recipebench.list.title"), x + 7, topPos + 6, TEXT, false);
-
-        List<Row> rows = listRows();
-        if (rows.isEmpty()) {
-            g.drawWordWrap(font, Component.translatable("gui.recipebench.list.empty"), x + 7, listViewTop() + 2, w - 14, 0x707070);
-            return null;
-        }
-        clampScroll(rows);
-        int top = listViewTop(), bottom = listViewBottom();
-        String selected = currentName();
-        int selectedKind = menu.kind().ordinal();
-        String hoveredFull = null;
-
-        g.enableScissor(sc(x + 3), sc(top), sc(x + w - 3), sc(bottom));
-        int y = top - listScroll;
-        for (Row r : rows) {
-            int h = r.entry() == null ? HEADER_H : ROW_H;
-            if (y + h > top && y < bottom) {
-                if (r.entry() == null) {
-                    g.drawString(font, Component.translatable("gui.recipebench.list." + KIND_LABELS[r.kind()]),
-                            x + 7, y + 3, 0x707070, false);
-                } else {
-                    BenchNet.Entry e = r.entry();
-                    boolean isSelected = e.kind() == selectedKind && e.name().equals(selected);
-                    boolean hovered = mx >= x + 4 && mx < x + w - 4 && my >= Math.max(y, top) && my < Math.min(y + h, bottom);
-                    if (isSelected) {
-                        g.fill(x + 4, y, x + w - 4, y + h, 0xFF8B8B8B);
-                    } else if (hovered) {
-                        g.fill(x + 4, y, x + w - 4, y + h, 0xFFAFAFAF);
-                    }
-                    g.renderItem(e.icon(), x + 5, y + 1);
-                    String full = RecipeStore.displayName(e.name());
-                    int maxW = w - 38;
-                    String shown = full;
-                    if (font.width(full) > maxW) {
-                        shown = font.plainSubstrByWidth(full, maxW - font.width("...")) + "...";
-                        if (hovered) {
-                            hoveredFull = full;
-                        }
-                    }
-                    g.drawString(font, shown, x + 23, y + 5, isSelected ? 0xFFFFFF : TEXT, isSelected);
-                }
-            }
-            y += h;
-        }
-        g.disableScissor();
-
-        // barra di scorrimento
-        int content = listContentHeight(rows), view = bottom - top;
-        if (content > view) {
-            int barH = Math.max(12, view * view / content);
-            int barY = top + (view - barH) * listScroll / (content - view);
-            g.fill(x + w - 5, top, x + w - 3, bottom, 0xFF8B8B8B);
-            g.fill(x + w - 5, barY, x + w - 3, barY + barH, 0xFF555555);
-        }
-        return hoveredFull;
-    }
-
-    private boolean draggingBar;
-
-    /** Sposta la lista in modo che la barra segua il mouse. */
-    private void dragBarTo(double my) {
-        List<Row> rows = listRows();
-        int content = listContentHeight(rows), view = listViewBottom() - listViewTop();
-        if (content <= view) {
-            return;
-        }
-        int barH = Math.max(12, view * view / content);
-        double t = (my - listViewTop() - barH / 2.0) / Math.max(1, view - barH);
-        listScroll = (int) Math.round(t * (content - view));
-        clampScroll(rows);
-    }
+    // ---------------------------------------------------------------- mouse
 
     @Override
     public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
@@ -700,8 +303,8 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         mouseY /= uiScale;
         dragX /= uiScale;
         dragY /= uiScale;
-        if (draggingBar) {
-            dragBarTo(mouseY);
+        if (list.draggingBar) {
+            list.dragBarTo(mouseY);
             return true;
         }
         return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
@@ -711,51 +314,21 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         mouseX /= uiScale;
         mouseY /= uiScale;
-        draggingBar = false;
-        heldButton = null;
+        list.draggingBar = false;
+        buttons.release();
         return super.mouseReleased(mouseX, mouseY, button);
-    }
-
-    /** Clic sulla lista: apre la ricetta, oppure prende la barra di scorrimento. */
-    private boolean clickList(double mx, double my) {
-        if (!overList(mx, my) || my < listViewTop() || my >= listViewBottom()) {
-            return false;
-        }
-        int content = listContentHeight(listRows()), view = listViewBottom() - listViewTop();
-        if (content > view && mx >= listX() + listW - 7) {
-            draggingBar = true;
-            dragBarTo(my);
-            return true;
-        }
-        int y = listViewTop() - listScroll;
-        for (Row r : listRows()) {
-            int h = r.entry() == null ? HEADER_H : ROW_H;
-            if (my >= y && my < y + h) {
-                if (r.entry() != null) {
-                    Platform.INSTANCE.sendToServer(new BenchNet.ActionPayload(BenchNet.ACTION_SELECT, r.kind(), r.entry().name()));
-                    if (minecraft != null) {
-                        minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
-                    }
-                }
-                return true;
-            }
-            y += h;
-        }
-        return true;
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollY) {
         mouseX /= uiScale;
         mouseY /= uiScale;
-        if (overList(mouseX, mouseY)) {
-            listScroll -= (int) Math.round(scrollY * ROW_H);
-            clampScroll(listRows());
+        if (list.contains(mouseX, mouseY)) {
+            list.scroll(scrollY);
             return true;
         }
-        if (overPicker(mouseX, mouseY)) {
-            pickerScroll -= (int) Math.signum(scrollY);
-            clampPickerScroll();
+        if (picker.contains(mouseX, mouseY)) {
+            picker.scroll(scrollY);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollY);
@@ -766,10 +339,10 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
         EditBox box = nameBox != null && nameBox.isFocused() ? nameBox
-                : searchBox != null && searchBox.isFocused() ? searchBox : null;
+                : picker.searchBox != null && picker.searchBox.isFocused() ? picker.searchBox : null;
         if (box != null) {
             boolean enter = keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER;
-            if (keyCode == GLFW.GLFW_KEY_ESCAPE || (enter && box == searchBox)) {
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE || (enter && box == picker.searchBox)) {
                 box.setFocused(false);
                 setFocused(null);
                 return true;
@@ -811,19 +384,19 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         if (nameBox != null && !nameBox.isMouseOver(mouseX, mouseY)) {
             nameBox.setFocused(false);
         }
-        if (searchBox != null && !searchBox.isMouseOver(mouseX, mouseY)) {
-            searchBox.setFocused(false);
+        if (picker.searchBox != null && !picker.searchBox.isMouseOver(mouseX, mouseY)) {
+            picker.searchBox.setFocused(false);
         }
-        if (button == 0 && clickList(mouseX, mouseY)) {
+        if (button == 0 && list.click(mouseX, mouseY)) {
             return true;
         }
-        if (button == 0 && clickPicker(mouseX, mouseY)) {
+        if (button == 0 && picker.click(mouseX, mouseY, hasShiftDown())) {
             return true;
         }
         int tab = tabAt(mouseX, mouseY);
         if (button == 0 && tab >= 0) {
             if (tab != menu.data(D_MODE)) {
-                send(B_MODE + tab);
+                buttons.send(B_MODE + tab);
                 if (minecraft != null) {
                     minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
                 }
@@ -835,42 +408,9 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
 
     @Override
     protected boolean hasClickedOutside(double mouseX, double mouseY, int left, int top, int button) {
-        return tabAt(mouseX, mouseY) < 0 && !overList(mouseX, mouseY) && !overPicker(mouseX, mouseY)
+        return tabAt(mouseX, mouseY) < 0 && !list.contains(mouseX, mouseY) && !picker.contains(mouseX, mouseY)
                 && super.hasClickedOutside(mouseX, mouseY, left, top, button);
     }
-
-    // ---------------------------------------------------------------- interruttore con icona (forni)
-
-    private static class IconToggle extends Button {
-        private final ItemStack icon;
-        private final BooleanSupplier on;
-
-        IconToggle(int x, int y, int w, int h, Component label, ItemStack icon, BooleanSupplier on, OnPress press) {
-            super(x, y, w, h, label, press, DEFAULT_NARRATION);
-            this.icon = icon;
-            this.on = on;
-        }
-
-        @Override
-        public void renderString(GuiGraphics g, Font font, int color) {
-            int cx = getX() + width / 2;
-            g.renderItem(icon, cx - 8, getY() + 2);
-            if (!on.getAsBoolean()) {
-                g.pose().pushPose();
-                g.pose().translate(0, 0, 250);
-                // scurisce in modo uniforme tutto l'interno del pulsante (niente riquadro attorno all'icona)
-                g.fill(getX() + 2, getY() + 2, getX() + width - 2, getY() + height - 2, 0x99404040);
-                g.pose().popPose();
-            }
-            // la scritta va sopra lo strato scuro, cosi' resta leggibile
-            g.pose().pushPose();
-            g.pose().translate(0, 0, 300);
-            g.drawCenteredString(font, getMessage(), cx, getY() + height - 9, color);
-            g.pose().popPose();
-        }
-    }
-
-    // ---------------------------------------------------------------- primitive grafiche in stile Minecraft
 
     private void drawTab(GuiGraphics g, int i, boolean active) {
         int x = leftPos + i * (TAB_W + 1);
@@ -885,37 +425,5 @@ public class RecipeBenchScreen extends AbstractContainerScreen<RecipeBenchMenu> 
         if (active) {
             g.fill(x + 3, topPos - 1, x + TAB_W - 3, topPos + 3, bg);
         }
-    }
-
-    private static void panel(GuiGraphics g, int x, int y, int w, int h) {
-        g.fill(x + 1, y, x + w - 1, y + h, 0xFF000000);
-        g.fill(x, y + 1, x + w, y + h - 1, 0xFF000000);
-        g.fill(x + 1, y + 1, x + w - 1, y + h - 1, 0xFFC6C6C6);
-        g.fill(x + 1, y + 1, x + w - 3, y + 3, 0xFFFFFFFF);
-        g.fill(x + 1, y + 1, x + 3, y + h - 3, 0xFFFFFFFF);
-        g.fill(x + 3, y + h - 3, x + w - 1, y + h - 1, 0xFF555555);
-        g.fill(x + w - 3, y + 3, x + w - 1, y + h - 1, 0xFF555555);
-    }
-
-    private static void slotFrame(GuiGraphics g, int x, int y) {
-        g.fill(x, y, x + 18, y + 18, 0xFF8B8B8B);
-        g.fill(x, y, x + 17, y + 1, 0xFF373737);
-        g.fill(x, y, x + 1, y + 17, 0xFF373737);
-        g.fill(x + 1, y + 17, x + 18, y + 18, 0xFFFFFFFF);
-        g.fill(x + 17, y + 1, x + 18, y + 18, 0xFFFFFFFF);
-    }
-
-    private static void arrow(GuiGraphics g, int x, int y) {
-        int c = 0xFF8B8B8B;
-        g.fill(x, y + 6, x + 15, y + 10, c);
-        for (int i = 0; i < 8; i++) {
-            g.fill(x + 15 + i, y + i, x + 16 + i, y + 16 - i, c);
-        }
-    }
-
-    private static void plus(GuiGraphics g, int x, int y) {
-        int c = 0xFF8B8B8B;
-        g.fill(x, y + 3, x + 10, y + 7, c);
-        g.fill(x + 3, y, x + 7, y + 10, c);
     }
 }

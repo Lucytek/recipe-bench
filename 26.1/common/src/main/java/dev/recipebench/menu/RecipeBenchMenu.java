@@ -2,39 +2,32 @@ package dev.recipebench.menu;
 
 import dev.recipebench.ModContent;
 import dev.recipebench.RecipeBench;
-import dev.recipebench.network.BenchNet;
-import dev.recipebench.platform.Platform;
+import dev.recipebench.recipe.RecipeLoader;
+import dev.recipebench.recipe.RecipeNames;
 import dev.recipebench.recipe.RecipeStore;
 import net.minecraft.ChatFormatting;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.permissions.Permissions;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
 import net.minecraft.core.GlobalPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.Container;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
-import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.SimpleContainerData;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.resources.Identifier;
-import net.minecraft.tags.TagKey;
-import net.minecraft.world.item.component.CustomData;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -68,15 +61,12 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
     public static final int ANVIL_A_X = 27, ANVIL_B_X = 77, ANVIL_OUT_X = 135, ANVIL_Y = 37;
     public static final int INV_Y = 150;
 
-    /** Chiave nei dati dell'oggetto fantasma che indica "accetta tutto il gruppo (tag)". */
-    public static final String TAG_KEY = "recipebench:tag";
-
     public final SimpleContainer craft = new SimpleContainer(10);
     public final SimpleContainer cook = new SimpleContainer(2);
     public final SimpleContainer anvil = new SimpleContainer(3);
     private final ContainerData data = new SimpleContainerData(DATA_COUNT);
     private final ContainerLevelAccess access;
-    private final Player player;
+    final Player player;
     private List<String> entries = List.of();
     /** Nome della ricetta salvata aperta ora nel banco (null = ricetta nuova). */
     private String current;
@@ -128,7 +118,7 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
 
         addDataSlots(data);
         refreshEntries();
-        sendList();
+        RecipeListSync.send(server(player), player);
         if (!player.level().isClientSide()) {
             access.execute((level, pos) -> {
                 benchPos = GlobalPos.of(level.dimension(), pos);
@@ -205,7 +195,7 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
                 if (type == ContainerInput.PICKUP && button == 1 && carried.isEmpty() && slot.hasItem()) {
                     // tasto destro a mano vuota: scorre i gruppi (tag) dell'oggetto
                     if (slot.tagAllowed()) {
-                        slot.set(cycleTag(slot.getItem()));
+                        slot.set(GhostTags.next(slot.getItem()));
                     }
                     return;
                 }
@@ -238,7 +228,6 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
             }
         }
     }
-
 
     @Override
     public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
@@ -336,7 +325,7 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
      * Ricarica l'elenco delle ricette di questo tipo. La ricetta aperta e' ricordata per NOME, non per posizione:
      * cosi', se intanto un altro giocatore ne aggiunge o ne elimina una, non si rischia di sovrascrivere quella sbagliata.
      */
-    private void refreshEntries() {
+    void refreshEntries() {
         MinecraftServer server = server(player);
         if (server == null || player.level().isClientSide()) {
             return;
@@ -365,11 +354,11 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
         index = dir > 0 ? (index + 1) % total : (index <= 0 ? total - 1 : index - 1);
         String name = entries.get(index);
         try {
-            RecipeStore.load(server(player), this, kind(), name);
+            RecipeLoader.load(server(player), this, kind(), name);
             setCurrent(name);
         } catch (Exception e) {
             RecipeBench.LOG.error("Impossibile caricare la ricetta {}", name, e);
-            tell(player, Component.translatable("message.recipebench.load_error", RecipeStore.displayName(name)), false);
+            tell(player, Component.translatable("message.recipebench.load_error", RecipeNames.displayName(name)), false);
         }
     }
 
@@ -381,10 +370,10 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
     public void saveNamed(Player player, String rawName) {
         refreshEntries();
         try {
-            String name = RecipeStore.save(server(player), this, kind(), current, RecipeStore.sanitize(rawName));
+            String name = RecipeStore.save(server(player), this, kind(), current, RecipeNames.sanitize(rawName));
             current = name;
-            broadcastList(server(player));
-            tell(player, Component.translatable("message.recipebench.saved", RecipeStore.displayName(name)), true);
+            RecipeListSync.broadcast(server(player));
+            tell(player, Component.translatable("message.recipebench.saved", RecipeNames.displayName(name)), true);
         } catch (RecipeStore.BenchException e) {
             tell(player, e.message, false);
         } catch (Exception e) {
@@ -404,8 +393,8 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
             RecipeStore.delete(server(player), kind(), name);
             clearCurrent();
             current = null;
-            broadcastList(server(player));
-            tell(player, Component.translatable("message.recipebench.deleted", RecipeStore.displayName(name)), true);
+            RecipeListSync.broadcast(server(player));
+            tell(player, Component.translatable("message.recipebench.deleted", RecipeNames.displayName(name)), true);
         } catch (Exception e) {
             RecipeBench.LOG.error("Eliminazione della ricetta fallita", e);
             tell(player, Component.translatable("message.recipebench.save_error", String.valueOf(e.getMessage())), false);
@@ -434,142 +423,19 @@ public class RecipeBenchMenu extends AbstractContainerMenu {
         current = null;
         refreshEntries();
         if (!entries.contains(name)) {
-            sendList(); // non esiste piu': aggiorna la lista del giocatore
+            RecipeListSync.send(server(player), player); // non esiste piu': aggiorna la lista del giocatore
             return;
         }
         try {
-            RecipeStore.load(server(player), this, kind, name);
+            RecipeLoader.load(server(player), this, kind, name);
             setCurrent(name);
         } catch (Exception e) {
             RecipeBench.LOG.error("Impossibile caricare la ricetta {}", name, e);
-            tell(player, Component.translatable("message.recipebench.load_error", RecipeStore.displayName(name)), false);
+            tell(player, Component.translatable("message.recipebench.load_error", RecipeNames.displayName(name)), false);
         }
-    }
-
-    /** Dopo un salvataggio o un'eliminazione aggiorna tutti i giocatori che hanno un banco aperto. */
-    private static void broadcastList(MinecraftServer server) {
-        if (server == null) {
-            return;
-        }
-        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (p.containerMenu instanceof RecipeBenchMenu menu) {
-                menu.refreshEntries();
-                menu.sendList();
-            }
-        }
-    }
-
-    /** Manda al giocatore l'elenco di tutte le ricette salvate, per la lista a sinistra. */
-    private void sendList() {
-        MinecraftServer server = server(player);
-        if (server == null || !(player instanceof ServerPlayer sp)) {
-            return;
-        }
-        List<BenchNet.Entry> list = new ArrayList<>();
-        for (RecipeStore.Kind kind : RecipeStore.Kind.values()) {
-            for (String name : RecipeStore.list(server, kind)) {
-                list.add(new BenchNet.Entry(kind.ordinal(), name, RecipeStore.icon(server, kind, name)));
-            }
-        }
-        Platform.INSTANCE.sendToPlayer(sp, new BenchNet.ListPayload(list));
     }
 
     private static void tell(Player player, Component message, boolean ok) {
         player.sendOverlayMessage(message.copy().withStyle(ok ? ChatFormatting.GREEN : ChatFormatting.RED));
-    }
-
-    // ---------------------------------------------------------------- gruppi di oggetti (tag)
-
-    /** Il gruppo scelto per questo oggetto fantasma, o null se vale solo l'oggetto esatto. */
-    @Nullable
-    public static Identifier getTag(ItemStack stack) {
-        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
-        if (data == null) {
-            return null;
-        }
-        CompoundTag tag = data.copyTag();
-        return tag.getString(TAG_KEY).map(Identifier::tryParse).orElse(null);
-    }
-
-    public static ItemStack withTag(ItemStack stack, @Nullable Identifier id) {
-        ItemStack copy = stack.copy();
-        CompoundTag tag = copy.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag();
-        if (id == null) {
-            tag.remove(TAG_KEY);
-        } else {
-            tag.putString(TAG_KEY, id.toString());
-        }
-        if (tag.isEmpty()) {
-            copy.remove(DataComponents.CUSTOM_DATA);
-        } else {
-            copy.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
-        }
-        return copy;
-    }
-
-    /** Tutti i gruppi dell'oggetto: prima quelli comuni tra le mod ("c:"), poi quelli di Minecraft, poi gli altri. */
-    public static List<Identifier> tagsOf(ItemStack stack) {
-        return stack.typeHolder().tags().map(TagKey::location)
-                .sorted(Comparator.comparingInt((Identifier rl) -> switch (rl.getNamespace()) {
-                    case "c" -> 0;
-                    case "minecraft" -> 1;
-                    default -> 2;
-                }).thenComparing(Identifier::toString))
-                .toList();
-    }
-
-    private static ItemStack cycleTag(ItemStack stack) {
-        List<Identifier> tags = tagsOf(stack);
-        if (tags.isEmpty()) {
-            return stack;
-        }
-        Identifier current = getTag(stack);
-        int next = current == null ? 0 : tags.indexOf(current) + 1;
-        return withTag(stack, next < tags.size() ? tags.get(next) : null);
-    }
-
-    // ---------------------------------------------------------------- slot
-
-    public static class GhostSlot extends Slot {
-        public final boolean single;
-        private final BooleanSupplier active;
-        private final BooleanSupplier tagAllowed;
-        private final String hint;
-        private final String anvilRecipeHint;
-
-        GhostSlot(Container container, int index, int x, int y, boolean single, BooleanSupplier active,
-                  BooleanSupplier tagAllowed, String hint, String anvilRecipeHint) {
-            super(container, index, x, y);
-            this.single = single;
-            this.active = active;
-            this.tagAllowed = tagAllowed;
-            this.hint = hint;
-            this.anvilRecipeHint = anvilRecipeHint;
-        }
-
-        /** Se in questo slot si puo' scegliere un gruppo di oggetti (gli ingredienti si', i risultati no). */
-        public boolean tagAllowed() {
-            return tagAllowed.getAsBoolean();
-        }
-
-        /** Chiave di traduzione del suggerimento mostrato passando sopra lo slot vuoto. */
-        public String hintKey(boolean anvilRecipe) {
-            return "gui.recipebench.hint." + (anvilRecipe ? anvilRecipeHint : hint);
-        }
-
-        @Override
-        public boolean mayPlace(ItemStack stack) {
-            return false;
-        }
-
-        @Override
-        public boolean mayPickup(Player player) {
-            return false;
-        }
-
-        @Override
-        public boolean isActive() {
-            return active.getAsBoolean();
-        }
     }
 }
