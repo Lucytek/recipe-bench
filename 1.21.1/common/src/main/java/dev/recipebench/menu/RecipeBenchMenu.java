@@ -31,8 +31,8 @@ import java.util.function.BooleanSupplier;
 
 /**
  * Menu del banco delle ricette. Gli slot del banco sono "fantasma": cliccandoli con un oggetto in mano ne
- * memorizzano una copia, senza consumare l'oggetto. Tutti i comandi passano dai pulsanti vanilla (clickMenuButton),
- * quindi non servono pacchetti di rete personalizzati.
+ * memorizzano una copia, senza consumare l'oggetto. I comandi semplici passano dai pulsanti vanilla (clickMenuButton);
+ * nomi, elenco delle ricette e oggetti presi dal creativo passano dai messaggi di BenchNet.
  */
 public class RecipeBenchMenu extends AbstractContainerMenu {
     // modalita'

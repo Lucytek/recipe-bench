@@ -67,14 +67,15 @@ final class RecipeFiles {
         }
     }
 
+    /** Scrive il pack.mcmeta del datapack, o lo aggiorna se dichiara il formato di un'altra versione di Minecraft. */
     static void ensurePackMeta(MinecraftServer server) throws IOException {
         Path meta = packRoot(server).resolve("pack.mcmeta");
-        if (Files.exists(meta)) {
-            return;
-        }
         int format = SharedConstants.getCurrentVersion().getPackVersion(PackType.SERVER_DATA);
         String text = "{\n  \"pack\": {\n    \"pack_format\": " + format
                 + ",\n    \"description\": \"Recipes created with Recipe Bench\"\n  }\n}\n";
+        if (Files.exists(meta) && Files.readString(meta, StandardCharsets.UTF_8).equals(text)) {
+            return;
+        }
         Files.createDirectories(meta.getParent());
         Files.writeString(meta, text, StandardCharsets.UTF_8);
     }
